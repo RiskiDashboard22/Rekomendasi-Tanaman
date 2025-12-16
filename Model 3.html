@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rekomendasi Tanaman – Peramalan Harga & SAW</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-b from-green-50 to-green-100 min-h-screen">
+
+<div id="app"></div>
+
+<script>
+/*********************************
+ * KONFIGURASI & DATA
+ *********************************/
+const weights = { price:0.4, weather:0.3, harvest:0.3 };
+
+const plants = [
+  { id:1, name:'Cabai Merah', key:'cabai', idealTemp:[25,32], harvestDays:75 },
+  { id:2, name:'Tomat', key:'tomat', idealTemp:[20,27], harvestDays:60 },
+  { id:3, name:'Kangkung', key:'kangkung', idealTemp:[25,30], harvestDays:25 },
+  { id:4, name:'Sawi Hijau', key:'sawi', idealTemp:[15,25], harvestDays:30 },
+  { id:5, name:'Bawang Merah', key:'bawang', idealTemp:[25,32], harvestDays:60 },
+  { id:6, name:'Bayam', key:'bayam', idealTemp:[20,28], harvestDays:30 }
+];
+
+// Data historis 3 bulan (contoh – ganti dengan data kamu)
+const hargaHistoris = {
+  cabai: [45000,47000,48000,46000,49000,50000,51000],
+  tomat: [10000,10500,11000,10800,11200,11500,11800],
+  kangkung: [7000,7200,7500,7300,7600,7800,8000],
+  sawi: [6000,6200,6500,6300,6600,6800,7000],
+  bawang: [30000,31000,32000,31500,32500,33000,33500],
+  bayam: [6500,6700,6900,6800,7000,7200,7400]
+};
+
+/*********************************
+ * PERAMALAN (SMA)
+ *********************************/
+function movingAverage(data, n=3){
+  const slice = data.slice(-n);
+  const sum = slice.reduce((a,b)=>a+b,0);
+  return Math.round(sum / slice.length);
+}
+
+const hargaPrediksi = {};
+Object.keys(hargaHistoris).forEach(k=>{
+  hargaPrediksi[k] = movingAverage(hargaHistoris[k]);
+});
+
+/*********************************
+ * FETCH CUACA (OPEN METEO)
+ *********************************/
+async function fetchWeather(){
+  return new Promise(resolve=>{
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      const {latitude, longitude} = pos.coords;
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m`);
+      const data = await res.json();
+      resolve(Math.round(data.current.temperature_2m));
+    }, ()=> resolve(28));
+  });
+}
+
+/*********************************
+ * METODE SAW
+ *********************************/
+function calculateSAW(temp){
+  const maxPrice = Math.max(...Object.values(hargaPrediksi));
+  const maxHarvest = Math.max(...plants.map(p=>p.harvestDays));
+
+  return plants.map(p=>{
+    const price = hargaPrediksi[p.key];
+    const priceScore = price / maxPrice;
+    const harvestScore = 1 - (p.harvestDays / maxHarvest);
+    const weatherScore = (temp>=p.idealTemp[0] && temp<=p.idealTemp[1]) ? 1 : 0.5;
+
+    const score = 
+      weights.price*priceScore +
+      weights.weather*weatherScore +
+      weights.harvest*harvestScore;
+
+    return {...p, price, score};
+  }).sort((a,b)=>b.score-a.score);
+}
+
+/*********************************
+ * RENDER
+ *********************************/
+function render(temp, result){
+  document.getElementById('app').innerHTML = `
+  <header class="bg-green-600 text-white p-6">
+    <h1 class="text-2xl font-bold">🌱 Rekomendasi Tanaman</h1>
+    <p class="text-sm">Peramalan Harga (SMA) • SAW • Cuaca Real-Time</p>
+  </header>
+
+  <div class="p-4">
+    <div class="bg-white p-4 rounded shadow mb-4">
+      <p><b>Suhu Saat Ini:</b> ${temp}°C</p>
+      <p class="text-sm text-gray-600">Harga = hasil peramalan 3 bulan terakhir</p>
+    </div>
+
+    ${result.map((p,i)=>`
+      <div class="bg-white p-4 rounded shadow mb-3 ${i===0?'border-2 border-green-500':''}">
+        <h3 class="font-bold">${p.name} ${i===0?'⭐ Rekomendasi':''}</h3>
+        <p>Harga Prediksi: Rp ${p.price.toLocaleString()}</p>
+        <p>Hari Panen: ${p.harvestDays}</p>
+        <p class="font-semibold">Skor SAW: ${p.score.toFixed(3)}</p>
+      </div>
+    `).join('')}
+  </div>
+
+  <footer class="fixed bottom-0 left-0 right-0 bg-green-600 text-white p-2 text-center text-sm">
+    Open-Meteo • Peramalan SMA • SAW
+  </footer>`;
+}
+
+/*********************************
+ * INIT
+ *********************************/
+(async()=>{
+  const temp = await fetchWeather();
+  const result = calculateSAW(temp);
+  render(temp, result);
+})();
+</script>
+</body>
+</html>
